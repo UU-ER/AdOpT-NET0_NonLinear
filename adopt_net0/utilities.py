@@ -32,9 +32,79 @@ def get_glpk_parameters(solveroptions: dict):
     Initiates the glpk solver and defines solver parameters
 
     :param dict solveroptions: dict with solver parameters
-    :return: Gurobi Solver
+    :return: GLPK Solver
     """
     solver = SolverFactory("glpk")
+
+    return solver
+
+
+def get_scip_parameters(solveroptions: dict):
+    """
+    Initiates the SCIP solver and defines solver parameters
+    Uses SCIP executable from conda environment
+
+    :param dict solveroptions: dict with solver parameters
+    :return: SCIP Solver
+    """
+    import os
+    import sys
+    import glob
+
+    # Try to find SCIP executable in conda environment
+    scip_executable = None
+
+    # Method 1: Check current Python environment
+    if hasattr(sys, 'prefix'):
+        conda_bin = os.path.join(sys.prefix, 'Library', 'bin', 'scip.exe')
+        if os.path.exists(conda_bin):
+            scip_executable = conda_bin
+
+    # Method 2: Check base conda environment
+    if not scip_executable and hasattr(sys, 'base_prefix'):
+        conda_bin = os.path.join(sys.base_prefix, 'Library', 'bin', 'scip.exe')
+        if os.path.exists(conda_bin):
+            scip_executable = conda_bin
+
+    # Method 3: Check if CONDA_PREFIX environment variable is set
+    if not scip_executable:
+        conda_prefix = os.environ.get('CONDA_PREFIX')
+        if conda_prefix:
+            conda_bin = os.path.join(conda_prefix, 'Library', 'bin', 'scip.exe')
+            if os.path.exists(conda_bin):
+                scip_executable = conda_bin
+
+    # Method 4: Search in user's .conda\envs directories
+    if not scip_executable:
+        user_home = os.path.expanduser("~")
+        conda_envs_pattern = os.path.join(user_home, '.conda', 'envs', '*', 'Library', 'bin', 'scip.exe')
+        found_paths = glob.glob(conda_envs_pattern)
+        if found_paths:
+            scip_executable = found_paths[0]  # Use first found
+
+    # Method 5: Check common Anaconda installation paths
+    if not scip_executable:
+        common_paths = [
+            os.path.join(user_home, 'anaconda3', 'Library', 'bin', 'scip.exe'),
+            os.path.join(user_home, 'miniconda3', 'Library', 'bin', 'scip.exe'),
+            r'C:\ProgramData\Anaconda3\Library\bin\scip.exe',
+        ]
+        for path in common_paths:
+            if os.path.exists(path):
+                scip_executable = path
+                break
+
+    # Create solver with executable path
+    if scip_executable:
+        solver = SolverFactory("scip", executable=scip_executable)
+    else:
+        # Fallback: try without explicit path (might be in PATH)
+        solver = SolverFactory("scip")
+
+    # Set solver options
+    solver.options["limits/time"] = solveroptions["timelim"]["value"] * 3600
+    solver.options["limits/gap"] = solveroptions["mipgap"]["value"]
+    solver.options["parallel/maxnthreads"] = solveroptions["threads"]["value"]
 
     return solver
 

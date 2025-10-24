@@ -14,6 +14,7 @@ from .result_management.read_results import add_values_to_summary
 from .utilities import (
     get_glpk_parameters,
     get_gurobi_parameters,
+    get_scip_parameters,
     determine_flow_existing_compressors,
     get_data_for_investment_period,
 )
@@ -100,15 +101,27 @@ class ModelHub:
                 self.solver.set_instance(mock_model)
             elif config["solveroptions"]["solver"]["value"] == "glpk":
                 solver = get_glpk_parameters(config["solveroptions"])
-            solver.solve(mock_model)
-        except:
+            elif config["solveroptions"]["solver"]["value"] == "scip":
+                solver = get_scip_parameters(config["solveroptions"])
+
+            # Test solver availability
+            if config["solveroptions"]["solver"]["value"] == "scip":
+                # For SCIP with appsi, check if available
+                if hasattr(solver, 'available'):
+                    if not solver.available():
+                        raise Exception("SCIP solver not available")
+            else:
+                solver.solve(mock_model)
+        except Exception as e:
             raise Exception(
                 "The solver you are trying to use is not available. This "
-                "could be due to the following two reasons: (1) it is not "
-                "implemented (currently AdOpT-NET0 supports gurobi and "
-                "glpk. (2) If you are using gurobi, make sure that the "
+                "could be due to the following reasons: (1) it is not "
+                "implemented (currently AdOpT-NET0 supports gurobi, glpk, "
+                "and scip). (2) If you are using gurobi, make sure that the "
                 "gurobipy version installed matches the gurobi version "
-                "installed."
+                "installed. (3) If you are using scip, make sure pyscipopt "
+                "is installed: conda install -c conda-forge pyscipopt. "
+                f"Error details: {str(e)}"
             )
 
         # Check if node locations are specified
@@ -603,6 +616,9 @@ class ModelHub:
         elif config["solveroptions"]["solver"]["value"] == "glpk":
             self.solver = get_glpk_parameters(config["solveroptions"])
 
+        elif config["solveroptions"]["solver"]["value"] == "scip":
+            self.solver = get_scip_parameters(config["solveroptions"])
+
         # For persistent solver, set model instance
         if config["solveroptions"]["solver"]["value"] == "gurobi_persistent":
             self.solver.set_instance(model)
@@ -913,7 +929,23 @@ class ModelHub:
         if config["solveroptions"]["solver"]["value"] == "gurobi_persistent":
             self.solver.set_objective(model.objective)
 
-        if config["solveroptions"]["solver"]["value"] == "glpk":
+        # Handle SCIP with appsi interface (different API)
+        if config["solveroptions"]["solver"]["value"] == "scip":
+            # Check if using appsi interface
+            if hasattr(self.solver, 'config'):
+                # appsi interface
+                self.solver.config.stream_solver = True
+                self.solver.config.log_file = str(Path(result_folder_path / "solver_log.txt"))
+                self.solution = self.solver.solve(model)
+            else:
+                # Standard interface
+                self.solution = self.solver.solve(
+                    model,
+                    tee=True,
+                    logfile=str(Path(result_folder_path / "solver_log.txt")),
+                    keepfiles=True,
+                )
+        elif config["solveroptions"]["solver"]["value"] == "glpk":
             self.solution = self.solver.solve(
                 model,
                 tee=True,
