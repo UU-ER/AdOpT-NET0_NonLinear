@@ -119,7 +119,6 @@ print("Max size per arc:", arc_size)
 # Connection
 connection = pd.read_csv(input_data_path / "period1" / "network_topology" / "new" / "connection.csv", sep=";", index_col=0)
 connection.loc["Production", "Industrial"] = 1
-connection.loc["Industrial", "Production"] = 1
 connection.to_csv(input_data_path / "period1" / "network_topology" / "new" / "hydrogenPipelineOnshore_lowP" / "connection.csv", sep=";")
 print("Connection:", connection)
 
@@ -202,6 +201,8 @@ adopt.fill_carrier_data(input_data_path, value_or_data=1000, columns=['Import li
 
 # Set import limits/cost
 # adopt.fill_carrier_data(input_data_path, value_or_data=10, columns=['Import limit'], carriers=['hydrogen'], nodes=['Industrial'])
+
+
 # Define climate data
 print("\n" + "="*60)
 print("Loading climate data...")

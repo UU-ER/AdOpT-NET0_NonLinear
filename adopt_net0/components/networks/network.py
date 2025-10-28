@@ -308,12 +308,17 @@ class Network(ModelComponent):
             b_arc = self._define_capex_parameters_arc(
                 b_arc, b_netw, node_from, node_to, data
             )
+
+            b_arc = self._define_non_linear_parameters(b_arc, b_netw)
+
             b_arc = self._define_capex_variables_arc(b_arc)
+
+            b_arc = self._define_flow(b_arc, b_netw)
+            b_arc = self._define_opex_arc(b_arc, b_netw, data)
+            b_arc = self._define_non_linear_constraints(b_arc, b_netw)
             b_arc = self._define_capex_constraints_arc(
                 b_arc, b_netw, node_from, node_to
             )
-            b_arc = self._define_flow(b_arc, b_netw)
-            b_arc = self._define_opex_arc(b_arc, b_netw, data)
             b_arc = self._define_emissions_arc(b_arc, b_netw)
 
             b_arc = self._define_energyconsumption_arc(b_arc, b_netw)
@@ -845,6 +850,17 @@ class Network(ModelComponent):
         :return: pyomo arc block
         """
         return b_arc
+
+    def _define_non_linear_parameters(self, b_arc, b_netw):
+
+
+        return b_arc
+
+
+    def _define_non_linear_constraints(self, b_arc, b_netw):
+
+        return b_arc
+
 
     def _define_bidirectional_constraints(self, b_netw):
         """

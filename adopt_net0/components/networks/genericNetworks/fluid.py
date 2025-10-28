@@ -99,6 +99,7 @@ class Fluid(Network):
         self.processed_coeff.time_independent["emissionfactor"] = self.performance_data[
             "emissionfactor"
         ]
+        self.processed_coeff.time_independent["pressure_in"] = self.performance_data["pressure"]["hydrogen"]["inlet"]
 
     def _define_energyconsumption_parameters(self, b_netw):
         """
@@ -143,6 +144,163 @@ class Fluid(Network):
         )
 
         return b_netw
+
+    def _define_non_linear_parameters(self, b_arc, b_netw):
+        """
+        Defines non-linear parameters for fluid network
+        """
+
+        super(Fluid, self)._define_non_linear_parameters(b_arc, b_netw)
+
+        b_arc.para_pressure_in = pyo.Param(
+            domain=pyo.Reals, initialize=self.processed_coeff.time_independent["pressure_in"]
+        )
+        b_arc.var_lamba = pyo.Var(self.set_t, domain=pyo.NonNegativeReals)
+
+        b_arc.var_Reynolds = pyo.Var(self.set_t, domain=pyo.NonNegativeReals)
+        b_arc.var_pressure_out = pyo.Var(self.set_t, domain=pyo.NonNegativeReals, bounds=(1, b_arc.para_pressure_in))
+
+        b_arc.para_epsilon = pyo.Param(initialize=0.00005)
+        b_arc.para_mu = pyo.Param(initialize=0.88)
+        b_arc.para_Temperature = pyo.Param(initialize=293)
+        b_arc.para_Rgas = pyo.Param(initialize=8314.5)
+        b_arc.para_Zgas = pyo.Param(initialize=1)
+
+
+        b_arc.var_diameter = pyo.Var(domain=pyo.NonNegativeReals, bounds=(0.1, 100.0))
+
+        return b_arc
+
+    def _define_non_linear_constraints(self, b_arc, b_netw):
+        """
+        Defines non-linear constraints for fluid network
+        :param b_arc:
+        :param b_netw:
+        :return:
+        """
+
+        super(Fluid, self)._define_non_linear_constraints(b_arc, b_netw)
+
+        def init_Reynolds(const, t):
+            return b_arc.var_Reynolds[t] == (
+                    4
+                    * b_arc.var_flow[t]
+                    * b_arc.para_pressure_in
+                    * b_arc.para_Zgas
+                    / (3.6e6 * 3.14 * b_arc.var_diameter ** 2)
+                    * b_arc.para_Rgas
+                    * b_arc.para_Temperature
+                    / b_arc.para_mu
+            )
+
+        b_arc.const_Reynolds = pyo.Constraint(self.set_t, rule=init_Reynolds)
+
+        def init_lambda(const, t):
+            return b_arc.var_lamba[t] == (
+                    0.25 / (
+                pyo.log10(
+                    b_arc.para_epsilon / (3.7 * b_arc.var_diameter) +
+                    5.74 / (b_arc.var_Reynolds[t] ** 0.9)
+                )
+            ) ** 2
+            )
+
+        b_arc.const_lambda = pyo.Constraint(self.set_t, rule=init_lambda)
+
+        def init_flow_pressure(const, t):
+            return (
+                    b_arc.var_flow[t] * (b_arc.var_flow[t] ** 2) ** 0.5 ==
+                    (3.14159 ** 2 * b_arc.var_diameter ** 5) /
+                    (16 * b_arc.var_lamba[t] * b_arc.distance * b_arc.para_Zgas *
+                     b_arc.para_Rgas * b_arc.para_Temperature) *
+                    (b_arc.para_pressure_in ** 2 -
+                     b_arc.var_pressure_out[t] ** 2)
+            )
+
+        b_arc.const_flow_pressure = pyo.Constraint(self.set_t, rule=init_flow_pressure)
+
+        return b_arc
+
+    def _define_capex_constraints_arc(self, b_arc, b_netw, node_from, node_to):
+        """
+        Defines the capex of an arc and corresponding constraints for fluid network
+        Uses diameter-based CAPEX formula: C_ij = (61e^(-2.74*D^0.5) + 376*(D^0.5)^2 + 2290*D^0.5 + 278)*L
+
+        :param b_arc: pyomo arc block
+        :param b_netw: pyomo network block
+        :param str node_from: node from which arc comes
+        :param str node_to: node to which arc goes
+        :return: pyomo arc block
+        """
+        # Call parent method for basic setup but override the CAPEX calculation
+        super()._define_capex_constraints_arc(b_arc, b_netw, node_from, node_to)
+
+        def init_capex_diameter_based(const):
+            # Diameter-based CAPEX formula: C_ij = (61*exp(-2.74*D^0.5) + 376*(D^0.5)^2 + 2290*D^0.5 + 278) * L
+            D_sqrt = b_arc.var_diameter ** 0.5
+            return (
+                b_arc.var_capex_aux ==
+                (61 * pyo.exp(-2.74 * D_sqrt) +
+                 376 * (D_sqrt ** 2) +
+                 2290 * D_sqrt +
+                 278) * b_arc.distance
+            )
+
+        # Override the CAPEX aux constraint with diameter-based formula
+        if hasattr(b_arc, 'const_capex_aux'):
+            b_arc.del_component(b_arc.const_capex_aux)
+
+        if self.existing and self.decommission == "impossible":
+            if hasattr(b_arc.var_diameter, 'value') and b_arc.var_diameter.value == 0:
+                b_arc.const_capex_aux = pyo.Constraint(expr=b_arc.var_capex_aux == 0)
+            else:
+                b_arc.const_capex_aux = pyo.Constraint(rule=init_capex_diameter_based)
+        else:
+            # For new installations, always use diameter-based formula
+            if hasattr(b_arc, 'big_m_transformation_required') and b_arc.big_m_transformation_required:
+                # Remove existing disjunction if it exists
+                if hasattr(b_arc, 'dis_installation'):
+                    b_arc.del_component(b_arc.dis_installation)
+                if hasattr(b_arc, 'disjunction_installation'):
+                    b_arc.del_component(b_arc.disjunction_installation)
+
+                b_arc.big_m_transformation_required = 1
+                s_indicators = range(0, 2)
+
+                def init_installation_diameter(dis, ind):
+                    if ind == 0:  # network not installed
+                        dis.const_capex_aux = pyo.Constraint(expr=b_arc.var_capex_aux == 0)
+                        dis.const_not_installed = pyo.Constraint(expr=b_arc.var_diameter == 0)
+                    else:  # network installed
+                        dis.const_capex_aux = pyo.Constraint(rule=init_capex_diameter_based)
+
+                b_arc.dis_installation = gdp.Disjunct(s_indicators, rule=init_installation_diameter)
+
+                def bind_disjunctions_diameter(dis):
+                    return [b_arc.dis_installation[i] for i in s_indicators]
+
+                b_arc.disjunction_installation = gdp.Disjunction(rule=bind_disjunctions_diameter)
+            else:
+                b_arc.const_capex_aux = pyo.Constraint(rule=init_capex_diameter_based)
+
+        # CAPEX and CAPEX aux relationship remains the same
+        if hasattr(b_arc, 'const_capex'):
+            b_arc.del_component(b_arc.const_capex)
+
+        if self.existing:
+            if not self.decommission == "impossible":
+                b_arc.const_capex = pyo.Constraint(
+                    expr=b_arc.var_capex
+                    == (b_netw.para_size_initial[node_from, node_to] - b_arc.var_size)
+                    * b_arc.para_decommissioning_cost_annual
+                )
+        else:
+            b_arc.const_capex = pyo.Constraint(
+                expr=b_arc.var_capex == b_arc.var_capex_aux
+            )
+
+        return b_arc
+
 
     def _calculate_energy_consumption(self):
         """
