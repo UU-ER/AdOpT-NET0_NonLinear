@@ -127,8 +127,8 @@ os.remove(input_data_path / "period1" / "network_topology" / "new" / "connection
 
 # Distance
 distance = pd.read_csv(input_data_path / "period1" / "network_topology" / "new" / "distance.csv", sep=";", index_col=0)
-distance.loc["Production", "Industrial"] = 50
-distance.loc["Industrial", "Production"] = 50
+distance.loc["Production", "Industrial"] = 5000
+distance.loc["Industrial", "Production"] = 5000
 distance.to_csv(input_data_path / "period1" / "network_topology" / "new" / "hydrogenPipelineOnshore_lowP" / "distance.csv", sep=";")
 print("Distance:", distance)
 
@@ -197,6 +197,7 @@ for node in ['Production', 'Industrial']:
 
 adopt.fill_carrier_data(input_data_path, value_or_data=1000, columns=['Import limit'], carriers=['electricity'], nodes=['Production'])
 adopt.fill_carrier_data(input_data_path, value_or_data=1000, columns=['Import limit'], carriers=['electricity'], nodes=['Industrial'])
+adopt.fill_carrier_data(input_data_path, value_or_data=0, columns=['Import limit'], carriers=['hydrogen'], nodes=['Industrial'])
 
 
 # Set import limits/cost

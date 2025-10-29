@@ -447,141 +447,47 @@ class ModelHub:
         self.construct_balances()
         self.solve()
 
-    def print_nonlinear_results(self):
+    def write_results(self):
         """
-        Prints non-linear variables results including pressures, Reynolds numbers, and friction factors
+        Writes optimization results of a model run to folder
         """
-        print("\n" + "="*70)
-        print("RISULTATI VARIABILI NON-LINEARI")
-        print("="*70)
+        # Write H5 File
 
-        try:
-            # Get the solved model
+        solution_available = True
+        if self.solution.solver.termination_condition in [
+            pyo.TerminationCondition.infeasibleOrUnbounded,
+            pyo.TerminationCondition.infeasible,
+            pyo.TerminationCondition.unbounded,
+        ]:
+            solution_available = False
+
+        if solution_available:
+
+            config = self.data.model_config
+
+            save_summary_path = Path.joinpath(
+                Path(config["reporting"]["save_summary_path"]["value"]), "Summary.xlsx"
+            )
+
+            model_info = self.last_solve_info
+
             model = self.model[self.info_solving_algorithms["aggregation_model"]]
 
-            # Check if solution is available
-            if hasattr(self, 'solution') and hasattr(self.solution, 'solver'):
-                if self.solution.solver.termination_condition != pyo.TerminationCondition.optimal:
-                    print(f"⚠️  Attenzione: Soluzione non ottimale - {self.solution.solver.termination_condition}")
-                    return
+            summary_dict = write_optimization_results_to_h5(
+                model, self.solution, model_info, self.data
+            )
 
-            # Iterate through investment periods
-            if hasattr(model, 'periods'):
-                for period_name in model.periods:
-                    period_block = model.periods[period_name]
-                    print(f"\n📅 PERIODO: {period_name}")
-
-                    # Iterate through network blocks
-                    if hasattr(period_block, 'network_block'):
-                        for network_name in period_block.network_block:
-                            network_block = period_block.network_block[network_name]
-
-                            # Focus on hydrogen networks (skip others for clarity)
-                            if 'hydrogen' in network_name.lower():
-                                print(f"\n🔧 NETWORK: {network_name}")
-
-                                # Check for arc blocks
-                                if hasattr(network_block, 'arc_block'):
-                                    # Get timesteps
-                                    timesteps = []
-                                    if hasattr(network_block, 'set_t'):
-                                        timesteps = list(network_block.set_t)
-                                    elif hasattr(period_block, 'set_t'):
-                                        timesteps = list(period_block.set_t)
-                                    elif hasattr(model, 'set_t'):
-                                        timesteps = list(model.set_t)
-
-                                    print(f"   Timesteps: {timesteps}")
-
-                                    # Iterate through arcs
-                                    for arc_key in network_block.arc_block:
-                                        arc_block = network_block.arc_block[arc_key]
-
-                                        # Format arc name
-                                        if isinstance(arc_key, tuple):
-                                            arc_name = f"{arc_key[0]} → {arc_key[1]}"
-                                        else:
-                                            arc_name = str(arc_key)
-
-                                        print(f"\n   🔄 ARCO: {arc_name}")
-
-                                        # Print inlet pressure
-                                        if hasattr(network_block, 'para_pressure_in'):
-                                            try:
-                                                p_in = network_block.para_pressure_in.value
-                                                if p_in is not None:
-                                                    print(f"      📊 Pressione ingresso: {p_in:.0f} Pa ({p_in/1e5:.2f} bar)")
-                                            except:
-                                                pass
-
-                                        # Print diameter if available
-                                        if hasattr(arc_block, 'var_diameter'):
-                                            try:
-                                                diameter = arc_block.var_diameter.value
-                                                if diameter is not None:
-                                                    print(f"      🔧 Diametro: {diameter:.4f} m")
-                                            except:
-                                                pass
-
-                                        # Print results for each timestep
-                                        for t in timesteps:
-                                            print(f"\n      ⏰ Timestep {t}:")
-
-                                            # Outlet pressure
-                                            if hasattr(arc_block, 'var_pressure_out'):
-                                                try:
-                                                    if t in arc_block.var_pressure_out:
-                                                        p_out = arc_block.var_pressure_out[t].value
-                                                        if p_out is not None:
-                                                            print(f"         📉 Pressione uscita: {p_out:.0f} Pa ({p_out/1e5:.2f} bar)")
-                                                        else:
-                                                            print(f"         📉 Pressione uscita: Non ottimizzata")
-                                                except Exception as e:
-                                                    print(f"         📉 Pressione uscita: Errore - {e}")
-
-                                            # Flow rate
-                                            if hasattr(arc_block, 'var_flow'):
-                                                try:
-                                                    if t in arc_block.var_flow:
-                                                        flow = arc_block.var_flow[t].value
-                                                        if flow is not None:
-                                                            print(f"         🌊 Flusso: {flow:.4f} kg/s")
-                                                except:
-                                                    pass
-
-                                            # Reynolds number
-                                            if hasattr(arc_block, 'var_Reynolds'):
-                                                try:
-                                                    if t in arc_block.var_Reynolds:
-                                                        reynolds = arc_block.var_Reynolds[t].value
-                                                        if reynolds is not None:
-                                                            print(f"         🔬 Reynolds: {reynolds:.0f}")
-                                                except:
-                                                    pass
-
-                                            # Friction factor
-                                            if hasattr(arc_block, 'var_lamba'):
-                                                try:
-                                                    if t in arc_block.var_lamba:
-                                                        friction = arc_block.var_lamba[t].value
-                                                        if friction is not None:
-                                                            print(f"         ⚙️  Lambda: {friction:.6f}")
-                                                except:
-                                                    pass
-
-                                        print("   " + "-"*50)
-
-                                else:
-                                    print(f"      ❌ Nessun arc_block trovato")
-                    else:
-                        print(f"   ❌ Nessun network_block trovato nel periodo {period_name}")
+            # Write Summary
+            if not os.path.exists(save_summary_path):
+                summary_df = pd.DataFrame(data=summary_dict, index=[0])
+                summary_df.to_excel(
+                    save_summary_path, index=False, sheet_name="Summary"
+                )
             else:
-                print("❌ Nessun periodo trovato nel modello")
-
-        except Exception as e:
-            print(f"❌ Errore nella stampa dei risultati: {e}")
-            import traceback
-            traceback.print_exc()
+                summary_existing = pd.read_excel(save_summary_path)
+                pd.concat(
+                    [summary_existing, pd.DataFrame(data=summary_dict, index=[0])]
+                ).to_excel(save_summary_path, index=False, sheet_name="Summary")
 
     def add_technology(self, investment_period: str, node: str, technologies: list):
         """

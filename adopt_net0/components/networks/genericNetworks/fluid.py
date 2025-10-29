@@ -160,14 +160,18 @@ class Fluid(Network):
         b_arc.var_Reynolds = pyo.Var(self.set_t, domain=pyo.NonNegativeReals)
         b_arc.var_pressure_out = pyo.Var(self.set_t, domain=pyo.NonNegativeReals, bounds=(1, b_arc.para_pressure_in))
 
-        b_arc.para_epsilon = pyo.Param(initialize=0.00005)
-        b_arc.para_mu = pyo.Param(initialize=0.88)
-        b_arc.para_Temperature = pyo.Param(initialize=293)
-        b_arc.para_Rgas = pyo.Param(initialize=8314.5)
+        b_arc.para_epsilon = pyo.Param(initialize=0.00005)  # m
+        # Use dynamic viscosity in Pa·s (e.g., hydrogen ~8.9e-6 Pa·s at 293 K)
+        b_arc.para_mu = pyo.Param(initialize=8.9e-6)  # Pa·s
+        b_arc.para_Temperature = pyo.Param(initialize=293)  # K
+        b_arc.para_Rgas = pyo.Param(initialize=8314.5)  # J/(kmol·K) not used in Re
         b_arc.para_Zgas = pyo.Param(initialize=1)
+        # Lower Heating Value to convert MW → kg/s (example: H2 ≈ 120 MJ/kg)
+        b_arc.para_LHV = pyo.Param(initialize=120e6)  # J/kg
+        # Numerical π for clarity
+        b_arc.para_pi = pyo.Param(initialize=3.141592653589793)
 
-
-        b_arc.var_diameter = pyo.Var(domain=pyo.NonNegativeReals, bounds=(0.1, 100.0))
+        b_arc.var_diameter = pyo.Var(domain=pyo.NonNegativeReals, bounds=(0.5, 2))
 
         return b_arc
 
@@ -182,15 +186,10 @@ class Fluid(Network):
         super(Fluid, self)._define_non_linear_constraints(b_arc, b_netw)
 
         def init_Reynolds(const, t):
-            return b_arc.var_Reynolds[t] == (
-                    4
-                    * b_arc.var_flow[t]
-                    * b_arc.para_pressure_in
-                    * b_arc.para_Zgas
-                    / (3.6e6 * 3.14 * b_arc.var_diameter ** 2)
-                    * b_arc.para_Rgas
-                    * b_arc.para_Temperature
-                    / b_arc.para_mu
+            # var_flow in MW → W: *1e6; mass flow m_dot = P/LHV (kg/s)
+            # Re = 4 * m_dot / (π * D * μ)
+            return b_arc.var_Reynolds[t] == 4.0 * (b_arc.var_flow[t] * 1e6 / b_arc.para_LHV) / (
+                    b_arc.para_pi * b_arc.var_diameter * b_arc.para_mu
             )
 
         b_arc.const_Reynolds = pyo.Constraint(self.set_t, rule=init_Reynolds)
@@ -207,17 +206,31 @@ class Fluid(Network):
 
         b_arc.const_lambda = pyo.Constraint(self.set_t, rule=init_lambda)
 
+        # Unit conversions and specific gas constant (H2: R ≈ 4124.19 J/(kg·K))
+        b_arc.para_bar2Pa = pyo.Param(initialize=1e5)  # bar → Pa
+        b_arc.para_Rspec = pyo.Param(initialize=4124.19)  # J/(kg·K)
+
+        # --- inside Fluid._define_non_linear_constraints(self, b_arc, b_netw) ---
         def init_flow_pressure(const, t):
-            return (
-                    b_arc.var_flow[t] * (b_arc.var_flow[t] ** 2) ** 0.5 ==
-                    (3.14159 ** 2 * b_arc.var_diameter ** 5) /
-                    (16 * b_arc.var_lamba[t] * b_arc.distance * b_arc.para_Zgas *
-                     b_arc.para_Rgas * b_arc.para_Temperature) *
-                    (b_arc.para_pressure_in ** 2 -
-                     b_arc.var_pressure_out[t] ** 2)
+            # Convert to consistent SI units
+            p_in_Pa = b_arc.para_pressure_in * b_arc.para_bar2Pa
+            p_out_Pa = b_arc.var_pressure_out[t] * b_arc.para_bar2Pa
+            # Convert energy flow (MW) to mass flow (kg/s): m_dot = P/LHV
+            m_dot = (b_arc.var_flow[t] * 1e6) / b_arc.para_LHV
+
+            # Steady-state isothermal compressible Darcy–Weisbach:
+            # ϕ|ϕ| = (π^2 D^5 / (16 λ L Z R T)) * (p_in^2 - p_out^2)
+            rhs = (
+                    (b_arc.para_pi ** 2 * b_arc.var_diameter ** 5)
+                    / (16.0 * b_arc.var_lamba[
+                t] * b_arc.distance * b_arc.para_Zgas * b_arc.para_Rspec * b_arc.para_Temperature)
+                    * (p_in_Pa ** 2 - p_out_Pa ** 2)
             )
+            # Use m_dot * sqrt(m_dot^2) to represent ϕ|ϕ|
+            return m_dot * (m_dot ** 2) ** 0.5 == rhs
 
         b_arc.const_flow_pressure = pyo.Constraint(self.set_t, rule=init_flow_pressure)
+
 
         return b_arc
 
