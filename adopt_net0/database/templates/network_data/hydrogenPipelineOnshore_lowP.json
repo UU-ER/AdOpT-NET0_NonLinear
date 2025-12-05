@@ -28,8 +28,8 @@
     "energyconsumption": [],
     "pressure": {
       "hydrogen": {
-        "inlet": 5,
-        "outlet": 5
+        "inlet": 50,
+        "outlet": 50
       }
     }
   },

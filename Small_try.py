@@ -127,8 +127,8 @@ os.remove(input_data_path / "period1" / "network_topology" / "new" / "connection
 
 # Distance
 distance = pd.read_csv(input_data_path / "period1" / "network_topology" / "new" / "distance.csv", sep=";", index_col=0)
-distance.loc["Production", "Industrial"] = 5000
-distance.loc["Industrial", "Production"] = 5000
+distance.loc["Production", "Industrial"] = 10000
+distance.loc["Industrial", "Production"] = 10000
 distance.to_csv(input_data_path / "period1" / "network_topology" / "new" / "hydrogenPipelineOnshore_lowP" / "distance.csv", sep=";")
 print("Distance:", distance)
 

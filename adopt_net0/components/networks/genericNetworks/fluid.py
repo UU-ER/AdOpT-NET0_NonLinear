@@ -171,7 +171,7 @@ class Fluid(Network):
         # Numerical π for clarity
         b_arc.para_pi = pyo.Param(initialize=3.141592653589793)
 
-        b_arc.var_diameter = pyo.Var(domain=pyo.NonNegativeReals, bounds=(0.5, 2))
+        b_arc.var_diameter = pyo.Var(domain=pyo.NonNegativeReals, bounds=(0.13, 0.3), initialize=0.1)
 
         return b_arc
 
@@ -251,13 +251,20 @@ class Fluid(Network):
         def init_capex_diameter_based(const):
             # Diameter-based CAPEX formula: C_ij = (61*exp(-2.74*D^0.5) + 376*(D^0.5)^2 + 2290*D^0.5 + 278) * L
             D_sqrt = b_arc.var_diameter ** 0.5
+            DELTA_P = 0
+            for t in self.set_t:
+                DELTA_P = DELTA_P + b_arc.para_pressure_in - b_arc.var_pressure_out[t]
+
             return (
                 b_arc.var_capex_aux ==
                 (61 * pyo.exp(-2.74 * D_sqrt) +
                  376 * (D_sqrt ** 2) +
                  2290 * D_sqrt +
                  278) * b_arc.distance
+                + 1000000 * DELTA_P
             )
+
+
 
         # Override the CAPEX aux constraint with diameter-based formula
         if hasattr(b_arc, 'const_capex_aux'):
